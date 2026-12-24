@@ -1,4 +1,4 @@
-const CACHE_NAME = "trip-sh-wz-hz-v3";
+const CACHE_NAME = "trip-sh-wz-hz-v4";
 const ASSETS = [
   "./",
   "./index.html",
