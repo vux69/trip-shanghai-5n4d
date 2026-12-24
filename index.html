@@ -764,6 +764,16 @@ details.fold > .fold-body {
   opacity: 0; transform: translateY(10px); transition: opacity 180ms, transform 180ms;
 }
 .toast-wrap.show { opacity: 1; transform: translateY(0); }
+.edge-back-pill {
+  position: fixed; left: 10px; top: 50%; z-index: 95;
+  transform: translate3d(-120%, -50%, 0);
+  padding: 8px 13px; border-radius: var(--r-full);
+  background: rgba(31, 27, 23, 0.88); color: #FFF8F5;
+  font-size: 13px; font-weight: 700; letter-spacing: 0.2px;
+  box-shadow: var(--shadow-md); pointer-events: none;
+  opacity: 0; transition: opacity 120ms ease, background 120ms ease;
+}
+.edge-back-pill.ready { background: var(--primary-container); color: #FFFFFF; }
 .toast-box {
   max-width: 400px; margin: 0 auto; pointer-events: auto;
   background: var(--inverse-surface); color: var(--inverse-on-surface);
@@ -2143,6 +2153,7 @@ details.fold > .fold-body {
   </script>
 
   <div class="app-shell" id="appShell"></div>
+  <div class="edge-back-pill" id="edgeBackPill" aria-hidden="true">‹ Quay lại</div>
 
   <div class="toast-wrap" id="toastWrap" role="status" aria-live="polite">
     <div class="toast-box" id="toastBox"></div>
@@ -2503,8 +2514,11 @@ function renderEditorialSvg(artKey, city) {
 
   let state = loadState();
   // Active sub-screen router (supports all 10 Stitch screens cleanly!)
-  // route = { screen: null | "onboarding" | "driver" | "stop-detail" | "expense-entry" | "member-detail" | "prep-detail", ...params }
+  // route = { screen: null | "driver" | "stop-detail" | "expense-entry" | "member-detail" | "prep-detail", ...params }
   let route = { screen: null };
+  const navStack = [];
+  let syntheticHistoryDepth = 0;
+  let pendingHistoryBacks = 0;
   let expDraft = null;
   let lastDeletedExpense = null;
   let lastDeletedDeposit = null;
@@ -2512,6 +2526,149 @@ function renderEditorialSvg(artKey, city) {
   let lastDeletedActivity = null;
   let toastTimer = null;
   const openFolds = new Set();
+
+  function isDayComplete(day) {
+    const acts = state.activities.filter(a => a.day === day);
+    return acts.length > 0 && acts.every(a => state.statusMap[a.id] === "done");
+  }
+
+  function getFirstIncompleteDay(preferStart = 1) {
+    for (let d = preferStart; d <= 5; d++) {
+      const acts = state.activities.filter(a => a.day === d);
+      if (acts.length > 0 && acts.some(a => state.statusMap[a.id] !== "done")) return d;
+    }
+    for (let d = 1; d < preferStart; d++) {
+      const acts = state.activities.filter(a => a.day === d);
+      if (acts.length > 0 && acts.some(a => state.statusMap[a.id] !== "done")) return d;
+    }
+    return null;
+  }
+
+  function syncTimelineActiveDay(fromDay = null) {
+    const cur = fromDay || state.ui.selectedDay || 1;
+    if (isDayComplete(cur)) {
+      const next = getFirstIncompleteDay(cur < 5 ? cur + 1 : 1);
+      if (next && next !== cur) {
+        state.ui.selectedDay = next;
+        return next;
+      }
+    }
+    return null;
+  }
+
+  // On initial open, default to day 1 or auto-advance if the saved day is already 100% done
+  syncTimelineActiveDay(state.ui.selectedDay || 1);
+
+  function pushDetailRoute(nextRoute) {
+    const curScrollY = window.scrollY || document.documentElement.scrollTop || 0;
+    navStack.push({ route: { ...route }, scrollY: curScrollY });
+    route = nextRoute;
+    try {
+      if (window.history && window.history.pushState) {
+        window.history.pushState({ giangNamSpa: true, depth: navStack.length }, "");
+        syntheticHistoryDepth++;
+      }
+    } catch {}
+    window.scrollTo(0, 0);
+    render();
+  }
+
+  function popDetailRoute(fromPopstate = false) {
+    if (!route.screen && !navStack.length) return false;
+    const prev = navStack.pop();
+    const targetScrollY = prev ? (prev.scrollY || 0) : 0;
+    route = prev ? prev.route : (route.returnTo || { screen: null });
+    if (!fromPopstate && syntheticHistoryDepth > 0) {
+      syntheticHistoryDepth--;
+      pendingHistoryBacks++;
+      try { window.history.back(); } catch { pendingHistoryBacks = Math.max(0, pendingHistoryBacks - 1); }
+    } else if (fromPopstate && syntheticHistoryDepth > 0) {
+      syntheticHistoryDepth--;
+    }
+    render();
+    requestAnimationFrame(() => window.scrollTo(0, targetScrollY));
+    return true;
+  }
+
+  function clearNavStack() {
+    navStack.length = 0;
+    route = { screen: null };
+  }
+
+  function initEdgeSwipeBack() {
+    let active = false;
+    let locked = null;
+    let startX = 0, startY = 0, startT = 0, lastDx = 0;
+    const EDGE_ZONE = 38;
+    const TRIGGER_DX = 70;
+    const resetVisual = (animate = false) => {
+      const shell = document.getElementById("appShell");
+      const pill = document.getElementById("edgeBackPill");
+      if (shell) {
+        shell.style.transition = animate ? "transform 160ms ease-out" : "";
+        shell.style.transform = "";
+        if (animate) setTimeout(() => { if (shell) shell.style.transition = ""; }, 170);
+      }
+      if (pill) {
+        pill.style.opacity = "0";
+        pill.style.transform = "translate3d(-120%, -50%, 0)";
+        pill.classList.remove("ready");
+      }
+    };
+    document.addEventListener("touchstart", (e) => {
+      if (!route.screen) return;
+      if (document.getElementById("modalBg")?.classList.contains("open")) return;
+      if (!e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (t.clientX > EDGE_ZONE) return;
+      active = true; locked = null; lastDx = 0;
+      startX = t.clientX; startY = t.clientY; startT = Date.now();
+    }, { passive: true });
+    document.addEventListener("touchmove", (e) => {
+      if (!active || !route.screen || !e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - startX;
+      const dy = t.clientY - startY;
+      if (locked === null) {
+        if (Math.hypot(dx, dy) < 8) return;
+        if (dx > 0 && dx > Math.abs(dy) * 1.15) locked = "h";
+        else { locked = "v"; active = false; return; }
+      }
+      if (locked === "h") {
+        e.preventDefault();
+        lastDx = Math.max(0, Math.min(dx, window.innerWidth));
+        const shell = document.getElementById("appShell");
+        const pill = document.getElementById("edgeBackPill");
+        if (shell) {
+          shell.style.transition = "none";
+          shell.style.transform = `translate3d(${Math.round(lastDx)}px, 0, 0)`;
+        }
+        if (pill) {
+          const pct = Math.min(1, lastDx / TRIGGER_DX);
+          pill.style.opacity = String(pct);
+          pill.style.transform = `translate3d(${Math.round(-120 + pct * 120)}%, -50%, 0)`;
+          pill.classList.toggle("ready", lastDx >= TRIGGER_DX);
+        }
+      }
+    }, { passive: false });
+    const finishSwipe = () => {
+      if (!active) return;
+      const wasH = locked === "h";
+      const dx = lastDx;
+      const dt = Date.now() - startT;
+      active = false; locked = null; lastDx = 0;
+      if (!wasH) return;
+      const shouldGoBack = dx >= TRIGGER_DX || (dx >= 42 && dt < 240);
+      if (shouldGoBack && route.screen) {
+        resetVisual(false);
+        popDetailRoute(false);
+      } else {
+        resetVisual(true);
+      }
+    };
+    document.addEventListener("touchend", finishSwipe, { passive: true });
+    document.addEventListener("touchcancel", finishSwipe, { passive: true });
+  }
 
   function saveState() {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
@@ -3571,8 +3728,7 @@ function renderEditorialSvg(artKey, city) {
       day: existing ? existing.day : (preset?.day || state.ui.selectedDay),
       activityId: existing ? existing.activityId : (preset?.activityId || ""),
     };
-    route = { screen: "expense-entry" };
-    render();
+    pushDetailRoute({ screen: "expense-entry" });
   }
 
   function renderExpenseEntryScreen() {
@@ -4642,26 +4798,25 @@ function renderEditorialSvg(artKey, city) {
     const thmBtn = document.getElementById("toggleThemeBtn");
     if (thmBtn) thmBtn.onclick = () => { state.settings.theme = state.settings.theme === "dark" ? "light" : "dark"; saveState(); render(); };
     root.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => {
-      route = { screen: null };
+      clearNavStack();
       state.ui.tab = b.dataset.tab;
       if (state.ui.tab === "today") state.ui.previewDay = null;
+      if (state.ui.tab === "timeline") syncTimelineActiveDay(state.ui.selectedDay);
       saveState(); window.scrollTo(0, 0); render();
     });
     root.querySelectorAll("[data-go-tab]").forEach(b => b.onclick = () => {
-      route = { screen: null };
+      clearNavStack();
       state.ui.tab = b.dataset.goTab;
+      if (state.ui.tab === "timeline") syncTimelineActiveDay(state.ui.selectedDay);
       saveState(); window.scrollTo(0, 0); render();
     });
     const backBtn = document.getElementById("flowBackBtn");
-    if (backBtn) backBtn.onclick = () => {
-      route = route.returnTo || { screen: null };
-      window.scrollTo(0, 0); render();
-    };
+    if (backBtn) backBtn.onclick = () => popDetailRoute(false);
     root.querySelectorAll("[data-fold]").forEach(d => d.ontoggle = () => d.open ? openFolds.add(d.dataset.fold) : openFolds.delete(d.dataset.fold));
 
     // Today (Dashboard) & Timeline
     root.querySelectorAll("[data-go-day]").forEach(b => b.onclick = () => {
-      route = { screen: null };
+      clearNavStack();
       state.ui.tab = "timeline";
       state.ui.selectedDay = parseInt(b.dataset.goDay, 10);
       saveState(); window.scrollTo(0, 0); render();
@@ -4673,16 +4828,23 @@ function renderEditorialSvg(artKey, city) {
     root.querySelectorAll("[data-preview-day]").forEach(b => b.onclick = () => { state.ui.previewDay = parseInt(b.dataset.previewDay, 10); saveState(); render(); });
     root.querySelectorAll("[data-select-day]").forEach(b => b.onclick = () => { state.ui.selectedDay = parseInt(b.dataset.selectDay, 10); saveState(); render(); });
     root.querySelectorAll("[data-set-flight]").forEach(b => b.onclick = () => { state.settings.returnFlight = b.dataset.setFlight; saveState(); render(); showToast(`Đã chuyển lịch theo chuyến bay ${b.dataset.setFlight}`); });
-    root.querySelectorAll("[data-open-stop]").forEach(el => el.onclick = () => { route = { screen: "stop-detail", actId: el.dataset.openStop, isBackup: false }; window.scrollTo(0, 0); render(); });
-    root.querySelectorAll("[data-open-backup]").forEach(el => el.onclick = () => { route = { screen: "stop-detail", actId: el.dataset.openBackup, isBackup: true }; window.scrollTo(0, 0); render(); });
-    root.querySelectorAll("[data-open-driver]").forEach(el => el.onclick = () => { route = { screen: "driver", actId: el.dataset.openDriver, returnTo: route.screen ? { ...route } : null }; window.scrollTo(0, 0); render(); });
+    root.querySelectorAll("[data-open-stop]").forEach(el => el.onclick = () => pushDetailRoute({ screen: "stop-detail", actId: el.dataset.openStop, isBackup: false }));
+    root.querySelectorAll("[data-open-backup]").forEach(el => el.onclick = () => pushDetailRoute({ screen: "stop-detail", actId: el.dataset.openBackup, isBackup: true }));
+    root.querySelectorAll("[data-open-driver]").forEach(el => el.onclick = () => pushDetailRoute({ screen: "driver", actId: el.dataset.openDriver, returnTo: route.screen ? { ...route } : null }));
     root.querySelectorAll("[data-toggle-done]").forEach(b => b.onclick = (ev) => {
       ev.stopPropagation();
       const id = b.dataset.toggleDone;
+      const act = state.activities.find(a => a.id === id);
       const wasDone = state.statusMap[id] === "done";
       state.statusMap[id] = wasDone ? "" : "done";
+      const jumpedTo = (!wasDone && act) ? syncTimelineActiveDay(act.day) : null;
       saveState(); render();
-      showToast(wasDone ? "Đã khôi phục điểm lộ trình" : "Đã đánh dấu hoàn thành & thu gọn");
+      if (jumpedTo) {
+        window.scrollTo(0, 0);
+        showToast(`Hoàn thành Ngày ${act.day}! Tự chuyển sang Ngày ${jumpedTo}`);
+      } else {
+        showToast(wasDone ? "Đã khôi phục điểm lộ trình" : "Đã đánh dấu hoàn thành & thu gọn");
+      }
     });
     root.querySelectorAll("[data-quick-edit-act]").forEach(b => b.onclick = (ev) => {
       ev.stopPropagation();
@@ -4761,7 +4923,14 @@ function renderEditorialSvg(artKey, city) {
       openExpenseScreen(null, { note: a?.title || "", category: a?.category || "Ăn uống", amount: a?.costRmb || 0, day: a?.day || 1, activityId: a?.id || "" });
     };
     const stopDoneBtn = document.getElementById("stopToggleDoneBtn");
-    if (stopDoneBtn) stopDoneBtn.onclick = () => { state.statusMap[route.actId] = state.statusMap[route.actId] === "done" ? "" : "done"; saveState(); render(); };
+    if (stopDoneBtn) stopDoneBtn.onclick = () => {
+      const act = state.activities.find(a => a.id === route.actId);
+      const wasDone = state.statusMap[route.actId] === "done";
+      state.statusMap[route.actId] = wasDone ? "" : "done";
+      const jumpedTo = (!wasDone && act) ? syncTimelineActiveDay(act.day) : null;
+      saveState(); render();
+      if (jumpedTo) showToast(`Hoàn thành Ngày ${act.day}! Lịch trình sẽ chuyển sang Ngày ${jumpedTo}`);
+    };
     const stopEditBtn = document.getElementById("stopEditBtn");
     if (stopEditBtn) stopEditBtn.onclick = () => openActivityModal(route.actId);
     root.querySelectorAll("[data-stop-shift]").forEach(b => b.onclick = () => {
@@ -4803,7 +4972,7 @@ function renderEditorialSvg(artKey, city) {
     if (openDep1) openDep1.onclick = () => openDepositModal("");
     const openDep2 = document.getElementById("openDepositInlineBtn");
     if (openDep2) openDep2.onclick = () => openDepositModal("");
-    root.querySelectorAll("[data-open-member]").forEach(b => b.onclick = () => { route = { screen: "member-detail", memberName: b.dataset.openMember }; window.scrollTo(0, 0); render(); });
+    root.querySelectorAll("[data-open-member]").forEach(b => b.onclick = () => pushDetailRoute({ screen: "member-detail", memberName: b.dataset.openMember }));
     root.querySelectorAll("[data-edit-exp]").forEach(b => b.onclick = () => openExpenseScreen(b.dataset.editExp));
     root.querySelectorAll("[data-del-dep]").forEach(b => b.onclick = () => {
       const idx = state.fundDeposits.findIndex(x => x.id === b.dataset.delDep);
@@ -4959,11 +5128,11 @@ function renderEditorialSvg(artKey, city) {
       const it = state.checklist.find(c => c.id === cb.dataset.chkToggle);
       if (it) { it.done = cb.checked; saveState(); render(); }
     });
-    root.querySelectorAll("[data-open-prep]").forEach(b => b.onclick = () => { route = { screen: "prep-detail", chkId: b.dataset.openPrep }; window.scrollTo(0, 0); render(); });
+    root.querySelectorAll("[data-open-prep]").forEach(b => b.onclick = () => pushDetailRoute({ screen: "prep-detail", chkId: b.dataset.openPrep }));
     const prepDetailDone = document.getElementById("prepDetailDoneBtn");
     if (prepDetailDone) prepDetailDone.onclick = () => {
       const it = state.checklist.find(c => c.id === route.chkId);
-      if (it) { it.done = !it.done; saveState(); route = { screen: null }; state.ui.tab = "prep"; render(); showToast(it.done ? "Đã đánh dấu hoàn tất!" : "Đã chuyển về việc cần làm"); }
+      if (it) { it.done = !it.done; saveState(); popDetailRoute(false); showToast(it.done ? "Đã đánh dấu hoàn tất!" : "Đã chuyển về việc cần làm"); }
     };
     const addChk = document.getElementById("addChkBtn");
     if (addChk) addChk.onclick = () => {
@@ -5004,7 +5173,7 @@ function renderEditorialSvg(artKey, city) {
     if (refOff) refOff.onclick = async () => {
       try {
         if ("caches" in window) {
-          const c = await caches.open("trip-sh-wz-hz-v5");
+          const c = await caches.open("trip-sh-wz-hz-v6");
           await c.addAll(["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png"]);
         }
         showToast("Đã lưu toàn bộ app & 108 ảnh KOL/du khách vào máy để xem offline!");
@@ -5036,6 +5205,11 @@ function renderEditorialSvg(artKey, city) {
 
   document.getElementById("modalBg").onclick = (e) => { if (e.target.id === "modalBg") closeModal(); };
   window.addEventListener("hashchange", applyHashRoute);
+  window.addEventListener("popstate", () => {
+    if (pendingHistoryBacks > 0) { pendingHistoryBacks--; return; }
+    if (route.screen) popDetailRoute(true);
+  });
+  initEdgeSwipeBack();
 
   if (!applyHashRoute()) render();
   PhotoDB.getAll().then(map => { customPhotos = map || {}; if (Object.keys(customPhotos).length) render(); });
