@@ -1006,6 +1006,23 @@ details.card>.in{padding:6px 0 10px;}
 .now-banner img,.now-banner svg{width:100%;height:100%;object-fit:cover;display:block;}
 .photo-src-link{color:var(--accent-ink);text-decoration:underline;font-weight:600;}
 .dish-thumb img{width:100%;height:100%;object-fit:cover;display:block;}
+
+/* Fund summary grid & deposit status chips */
+.fund-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;}
+.fund-cell{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px;min-width:0;}
+.fund-cell-lbl{font-size:12px;font-weight:600;color:var(--muted);}
+.fund-cell-val{font-size:15px;font-weight:800;color:var(--text);margin-top:2px;overflow-wrap:anywhere;}
+.dep-chips{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px;}
+.dep-chip{display:flex;flex-direction:column;gap:2px;padding:7px 10px;border-radius:12px;font-size:12px;font-weight:600;background:var(--surface-2);border:1px solid var(--border);color:var(--text-2);min-width:0;}
+.dep-chip b{font-size:14px;font-weight:800;color:var(--text);overflow-wrap:anywhere;}
+.dep-chip.done{background:var(--hz-soft);border-color:var(--hz-1);color:var(--hz-ink);}
+.dep-chip.done b{color:var(--hz-ink);}
+.dep-grp-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px;}
+.dep-grp-item{display:flex;align-items:center;gap:8px;min-height:40px;padding:4px 8px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);cursor:pointer;font-size:14px;font-weight:600;min-width:0;}
+.dep-grp-item span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.curr-seg{width:116px;flex-shrink:0;}
+.curr-seg .seg-btn{white-space:nowrap;font-size:13px;padding:6px 4px;}
+.hero-sub-btn{margin-top:12px;min-height:44px;}
   </style>
 </head>
 <body>
@@ -2508,6 +2525,7 @@ function renderEditorialSvg(artKey, city) {
       activities: JSON.parse(JSON.stringify(BASE_DATA.activities)),
       statusMap: {},
       prepaidItems: JSON.parse(JSON.stringify(BASE_DATA.prepaidItems)),
+      fundDeposits: [],
       expenses: [],
       checklist: JSON.parse(JSON.stringify(BASE_DATA.checklist)),
     };
@@ -2531,6 +2549,7 @@ function renderEditorialSvg(artKey, city) {
         ui: { ...def.ui, ...(parsed.ui || {}) },
         activities: acts,
         prepaidItems: Array.isArray(parsed.prepaidItems) && parsed.prepaidItems.length ? parsed.prepaidItems : def.prepaidItems,
+        fundDeposits: Array.isArray(parsed.fundDeposits) ? parsed.fundDeposits : [],
         checklist: Array.isArray(parsed.checklist) && parsed.checklist.length ? parsed.checklist : def.checklist,
         expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
         statusMap: parsed.statusMap || {},
@@ -2542,6 +2561,7 @@ function renderEditorialSvg(artKey, city) {
 
   let state = loadState();
   let lastDeletedExpense = null;
+  let lastDeletedDeposit = null;
   let toastTimer = null;
   const openFolds = new Set();
 
@@ -2683,17 +2703,32 @@ function renderEditorialSvg(artKey, city) {
     const rate = Number(state.settings.exchangeRate) || 3600;
     const nPeople = Math.max(1, Number(state.settings.travelers) || 1);
     const fundPerPerson = Math.max(0, Number(state.settings.fundPerPerson) || 0);
-    const totalFundVnd = fundPerPerson * nPeople;
+    const targetFundGroupVnd = fundPerPerson * nPeople;
 
-    const prepaidPerPersonVnd = state.prepaidItems.reduce((s, p) => s + (Number(p.costVnd) || 0), 0);
-    const prepaidGroupVnd = prepaidPerPersonVnd * nPeople;
+    // Actual money deposited into the shared fund ("Tiền vào quỹ")
+    let totalInVnd = 0;
+    const depositByMember = {};
+    (state.settings.members || []).forEach(m => { depositByMember[m] = 0; });
+    (state.fundDeposits || []).forEach((d) => {
+      const vnd = d.currency === "RMB" ? Math.round((Number(d.amount) || 0) * rate) : Math.round(Number(d.amount) || 0);
+      totalInVnd += vnd;
+      if (d.member) depositByMember[d.member] = (depositByMember[d.member] || 0) + vnd;
+    });
+
+    // Prepaid items: Planned (from Excel) vs Paid (only items checked as paid!)
+    const prepaidPlannedPerPersonVnd = state.prepaidItems.reduce((s, p) => s + (Number(p.costVnd) || 0), 0);
+    const prepaidPlannedGroupVnd = prepaidPlannedPerPersonVnd * nPeople;
+    const prepaidPaidItems = state.prepaidItems.filter(p => p.paid);
+    const prepaidPaidCount = prepaidPaidItems.length;
+    const prepaidPaidPerPersonVnd = prepaidPaidItems.reduce((s, p) => s + (Number(p.costVnd) || 0), 0);
+    const prepaidPaidGroupVnd = prepaidPaidPerPersonVnd * nPeople;
 
     const expIntercityRmb = BASE_DATA.intercityTransport.reduce((s, x) => s + (Number(x.costRmb) || 0), 0);
     const expShRmb = state.activities.filter(a => a.city === "shanghai").reduce((s, a) => s + (Number(a.costRmb) || 0), 0);
     const expWzRmb = state.activities.filter(a => a.city === "wuzhen").reduce((s, a) => s + (Number(a.costRmb) || 0), 0);
     const expHzRmb = state.activities.filter(a => a.city === "hangzhou").reduce((s, a) => s + (Number(a.costRmb) || 0), 0);
     const expOnTripPerPersonVnd = (expIntercityRmb + expShRmb + expWzRmb + expHzRmb) * rate;
-    const expectedGrandPerPersonVnd = prepaidPerPersonVnd + expOnTripPerPersonVnd;
+    const expectedGrandPerPersonVnd = prepaidPlannedPerPersonVnd + expOnTripPerPersonVnd;
     const expectedGrandGroupVnd = expectedGrandPerPersonVnd * nPeople;
 
     let spentFundVnd = 0, spentPersonalSplitVnd = 0, spentPersonalSoloVnd = 0;
@@ -2704,20 +2739,28 @@ function renderEditorialSvg(artKey, city) {
       else spentPersonalSoloVnd += vnd;
     });
 
-    const prepaidDeductedVnd = state.settings.deductPrepaid ? prepaidGroupVnd : 0;
-    const remainingFundVnd = totalFundVnd - prepaidDeductedVnd - spentFundVnd;
+    // Only deduct prepaid items that are actually marked PAID when deductPrepaid switch is ON
+    const prepaidDeductedVnd = state.settings.deductPrepaid ? prepaidPaidGroupVnd : 0;
+    const totalSpentFromFundVnd = spentFundVnd + prepaidDeductedVnd;
+    const remainingFundVnd = totalInVnd - totalSpentFromFundVnd;
     const totalActualGroupVnd = prepaidDeductedVnd + spentFundVnd + spentPersonalSplitVnd + spentPersonalSoloVnd;
-    const fundUsedPct = totalFundVnd > 0 ? ((totalFundVnd - remainingFundVnd) / totalFundVnd) * 100 : 0;
-    const remainingPct = totalFundVnd > 0 ? (remainingFundVnd / totalFundVnd) * 100 : 100;
+    const hasDeposits = totalInVnd > 0;
+    const hasSpentFromFund = totalSpentFromFundVnd > 0;
+    const fundUsedPct = totalInVnd > 0 ? (totalSpentFromFundVnd / totalInVnd) * 100 : 0;
+    const remainingPct = totalInVnd > 0 ? (remainingFundVnd / totalInVnd) * 100 : 0;
 
     return {
-      rate, nPeople, fundPerPerson, totalFundVnd,
-      prepaidPerPersonVnd, prepaidGroupVnd, prepaidDeductedVnd,
+      rate, nPeople, fundPerPerson, targetFundGroupVnd,
+      totalInVnd, depositByMember, hasDeposits, hasSpentFromFund,
+      prepaidPerPersonVnd: prepaidPlannedPerPersonVnd,
+      prepaidPlannedGroupVnd, prepaidPaidCount,
+      prepaidPaidPerPersonVnd, prepaidPaidGroupVnd, prepaidDeductedVnd,
       expIntercityRmb, expShRmb, expWzRmb, expHzRmb,
       expOnTripPerPersonVnd, expectedGrandPerPersonVnd, expectedGrandGroupVnd,
-      spentFundVnd, spentPersonalSplitVnd, spentPersonalSoloVnd,
+      spentFundVnd, totalSpentFromFundVnd, spentPersonalSplitVnd, spentPersonalSoloVnd,
       remainingFundVnd, totalActualGroupVnd, fundUsedPct, remainingPct,
-      isLowFund: totalFundVnd > 0 && remainingPct < 20,
+      isLowFund: totalInVnd > 0 && remainingPct < 20,
+      isSpentWithoutDeposit: totalInVnd === 0 && totalSpentFromFundVnd > 0,
       isOverExpected: totalActualGroupVnd > expectedGrandGroupVnd,
     };
   }
@@ -2908,7 +2951,11 @@ function renderEditorialSvg(artKey, city) {
       </div>
 
       <button class="card link-btn" data-go="budget">
-        <span class="muted">Quỹ còn lại</span><span>${fmtVnd(stats.remainingFundVnd)} ›</span>
+        ${stats.hasDeposits
+          ? `<span class="muted">Quỹ còn lại</span><span style="${stats.remainingFundVnd < 0 ? 'color:var(--danger)' : ''}">${fmtVnd(stats.remainingFundVnd)} ›</span>`
+          : stats.hasSpentFromFund
+            ? `<span class="muted">Quỹ chung (chưa ghi tiền vào)</span><span style="color:var(--danger)">-${fmtVnd(stats.totalSpentFromFundVnd)} ›</span>`
+            : `<span class="muted">Quỹ chung</span><span style="color:var(--brand)">Chưa ghi tiền vào ›</span>`}
       </button>
     `;
   }
@@ -3024,7 +3071,7 @@ function renderEditorialSvg(artKey, city) {
         }
       });
       cmpRows = [
-        { label: `Trả trước (Vé bay, Visa, KS)`, expVnd: s.prepaidGroupVnd, actVnd: s.prepaidDeductedVnd },
+        { label: `Trả trước (Vé bay, Visa, KS)`, expVnd: s.prepaidPlannedGroupVnd, actVnd: s.prepaidPaidGroupVnd },
         { label: `Di chuyển liên tỉnh (${s.expIntercityRmb}¥/ng)`, expVnd: s.expIntercityRmb * rate * s.nPeople, actVnd: actualByCity.intercity },
         { label: `Thượng Hải (${s.expShRmb}¥/ng)`, expVnd: s.expShRmb * rate * s.nPeople, actVnd: actualByCity.shanghai },
         { label: `Ô Trấn (${s.expWzRmb}¥/ng)`, expVnd: s.expWzRmb * rate * s.nPeople, actVnd: actualByCity.wuzhen },
@@ -3047,18 +3094,82 @@ function renderEditorialSvg(artKey, city) {
     }
 
     const barCls = s.remainingFundVnd < 0 || s.isLowFund ? "danger" : (s.fundUsedPct > 70 ? "warn" : "");
-
-    return `
+    const heroHtml = !s.hasDeposits && !s.hasSpentFromFund
+      ? `
+      <div class="hero-card">
+        <div class="hero-kicker">Quỹ chung · ${s.nPeople} người</div>
+        <div class="hero-title" style="font-size:24px">Chưa có tiền vào quỹ</div>
+        <div class="hero-desc">Ghi tiền đóng quỹ để theo dõi số dư còn lại.</div>
+        <div class="hero-desc">Dự kiến trọn gói: ${fmtVnd(s.expectedGrandPerPersonVnd)}/người (${fmtVnd(s.expectedGrandGroupVnd)}/${s.nPeople} ng)</div>
+        <button class="btn btn-primary btn-full hero-sub-btn" id="heroAddDepositBtn">+ Ghi tiền vào quỹ</button>
+      </div>`
+      : !s.hasDeposits && s.hasSpentFromFund
+        ? `
+      <div class="hero-card">
+        <div class="hero-kicker">Quỹ chung · ${s.nPeople} người</div>
+        <div class="hero-title" style="font-size:28px;color:var(--danger)">-${fmtVnd(s.totalSpentFromFundVnd)}</div>
+        <div class="fund-grid">
+          <div class="fund-cell"><div class="fund-cell-lbl">Tiền vào</div><div class="fund-cell-val">0₫</div></div>
+          <div class="fund-cell"><div class="fund-cell-lbl">Đã tiêu từ quỹ</div><div class="fund-cell-val">${fmtVnd(s.totalSpentFromFundVnd)}</div></div>
+        </div>
+        <button class="btn btn-primary btn-full hero-sub-btn" id="heroAddDepositBtn">+ Ghi tiền vào quỹ</button>
+      </div>`
+        : `
       <div class="hero-card">
         <div class="hero-kicker">Quỹ còn lại · ${s.nPeople} người</div>
-        <div class="hero-title" style="font-size:30px">${fmtVnd(s.remainingFundVnd)}</div>
-        <div class="hero-desc">${fmtVnd(s.remainingFundVnd / s.nPeople)}/người · Dự kiến trọn gói ${fmtVnd(s.expectedGrandPerPersonVnd)}/ng</div>
+        <div class="hero-title" style="font-size:30px;${s.remainingFundVnd < 0 ? 'color:var(--danger)' : ''}">${fmtVnd(s.remainingFundVnd)}</div>
+        <div class="fund-grid">
+          <div class="fund-cell"><div class="fund-cell-lbl">Tiền vào</div><div class="fund-cell-val">${fmtVnd(s.totalInVnd)}</div></div>
+          <div class="fund-cell"><div class="fund-cell-lbl">Đã tiêu từ quỹ</div><div class="fund-cell-val">${fmtVnd(s.totalSpentFromFundVnd)}</div></div>
+        </div>
         <div class="progress-track mt-12"><div class="progress-fill ${barCls}" style="width:${Math.min(100, Math.max(0, s.fundUsedPct))}%"></div></div>
-        <div class="hero-desc">Đã dùng ${Math.round(s.fundUsedPct)}% của ${fmtVnd(s.totalFundVnd)}</div>
-      </div>
+        <div class="hero-desc">Đã dùng ${Math.round(s.fundUsedPct)}% tiền vào · Dự kiến trọn gói ${fmtVnd(s.expectedGrandPerPersonVnd)}/ng</div>
+        <button class="btn btn-outline btn-full hero-sub-btn" id="heroAddDepositBtn">+ Ghi thêm tiền vào quỹ</button>
+      </div>`;
 
-      ${s.isLowFund ? `<div class="alert alert-danger">Quỹ còn dưới 20%</div>` : ""}
+    return `
+      ${heroHtml}
+
+      ${s.isSpentWithoutDeposit ? `<div class="alert alert-warn">Đã ghi chi ${fmtVnd(s.totalSpentFromFundVnd)} từ quỹ nhưng chưa có khoản tiền vào.</div>` : ""}
+      ${s.isLowFund ? `<div class="alert alert-danger">${s.remainingFundVnd < 0 ? "Quỹ đã âm — đã chi vượt số tiền vào" : "Quỹ còn dưới 20% số tiền đã đóng"}</div>` : ""}
       ${s.isOverExpected ? `<div class="alert alert-warn">Đã chi vượt dự kiến ${fmtVnd(s.expectedGrandGroupVnd)}</div>` : ""}
+
+      <details class="card" data-fold="dep" ${openFolds.has("dep") ? "open" : ""}>
+        <summary><span>Tiền vào quỹ (${state.fundDeposits.length}) · ${fmtVnd(s.totalInVnd)}</span></summary>
+        <div class="in">
+          <div class="dep-chips">
+            ${state.settings.members.map(m => {
+              const paidAmt = s.depositByMember[m] || 0;
+              const met = s.fundPerPerson > 0 ? paidAmt >= s.fundPerPerson : paidAmt > 0;
+              return `<div class="dep-chip ${met ? "done" : ""}"><span>${met ? "✓" : "○"} ${esc(m)}</span><b>${paidAmt > 0 ? fmtVnd(paidAmt) : "0₫"}</b></div>`;
+            }).join("")}
+          </div>
+          ${state.fundDeposits.length === 0
+            ? `<div class="muted" style="text-align:center;padding:8px 0">Chưa có khoản tiền vào quỹ nào</div>`
+            : state.fundDeposits.slice().reverse().map(d => {
+                const vnd = d.currency === "RMB" ? Math.round((Number(d.amount) || 0) * rate) : Math.round(Number(d.amount) || 0);
+                const rmb = d.currency === "RMB" ? d.amount : vndToRmb(d.amount);
+                return `
+                <div class="exp-item">
+                  <div class="exp-main">
+                    <div style="font-weight:700">${esc(d.member || "Quỹ chung")}</div>
+                    ${d.note ? `<div class="exp-sub">${esc(d.note)}</div>` : ""}
+                  </div>
+                  <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px">
+                    <div class="exp-amt" style="color:var(--hz-ink)">
+                      +${d.currency === "RMB" ? fmtRmb(d.amount) : fmtVnd(d.amount)}
+                      <div class="exp-sub">${d.currency === "RMB" ? fmtVnd(vnd) : fmtRmb(rmb)}</div>
+                    </div>
+                    <div class="act-btns">
+                      <button class="mini-btn" data-edit-dep="${esc(d.id)}" title="Sửa">✏️</button>
+                      <button class="mini-btn" data-del-dep="${esc(d.id)}" title="Xóa">🗑️</button>
+                    </div>
+                  </div>
+                </div>`;
+              }).join("")}
+          <button class="btn btn-outline btn-full mt-12" id="openAddDepInlineBtn">+ Ghi tiền vào quỹ</button>
+        </div>
+      </details>
 
       <div class="card">
         <div class="card-title">
@@ -3137,12 +3248,12 @@ function renderEditorialSvg(artKey, city) {
       </details>
 
       <details class="card" data-fold="pre" ${openFolds.has("pre") ? "open" : ""}>
-        <summary><span>Vé bay, visa, khách sạn</span></summary>
+        <summary><span>Vé bay, visa, khách sạn · ${s.prepaidPaidCount}/${state.prepaidItems.length}</span></summary>
         <div class="in">
         <div class="switch-row" style="padding-bottom:10px;border-bottom:1px solid var(--border)">
           <div>
-            <div style="font-weight:700">Trừ vào quỹ</div>
-            <div class="muted">${fmtVnd(s.prepaidPerPersonVnd)}/người</div>
+            <div style="font-weight:700">Trừ mục đã thanh toán vào quỹ</div>
+            <div class="muted">Chỉ trừ mục đã tích ✓ · Đã trả ${fmtVnd(s.prepaidPaidGroupVnd)} / ${fmtVnd(s.prepaidPlannedGroupVnd)}</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="deductPrepaidSwitch" ${state.settings.deductPrepaid ? "checked" : ""}>
@@ -3171,7 +3282,7 @@ function renderEditorialSvg(artKey, city) {
         <div class="in">
         <div class="row-2">
           <div class="field">
-            <label for="cfgFund">Tổng quỹ / 1 người (₫)</label>
+            <label for="cfgFund">Mục tiêu đóng quỹ / 1 người (₫)</label>
             <input type="number" class="input" id="cfgFund" value="${state.settings.fundPerPerson}" step="500000">
           </div>
           <div class="field">
@@ -3179,6 +3290,7 @@ function renderEditorialSvg(artKey, city) {
             <input type="number" class="input" id="cfgRate" value="${state.settings.exchangeRate}" step="50">
           </div>
         </div>
+        <div class="muted" style="font-size:13px;margin:-4px 0 10px">Mục tiêu chỉ để gợi ý nhanh khi ghi tiền vào quỹ, không tự cộng vào số dư.</div>
         <div class="field">
           <label>Thành viên nhóm (${state.settings.members.length} người)</label>
           <div class="gap-8" id="memberListWrap">
@@ -3435,8 +3547,8 @@ function renderEditorialSvg(artKey, city) {
       <div class="field">
         <label for="expAmount">Số tiền</label>
         <div style="display:flex;gap:8px">
-          <input type="number" inputmode="decimal" class="input" id="expAmount" placeholder="0" value="${existing ? existing.amount : (preAct && preAct.costRmb > 0 ? preAct.costRmb : "")}" style="font-size:22px;font-weight:800;flex:1">
-          <div class="segmented" style="width:128px;flex-shrink:0">
+          <input type="number" inputmode="decimal" class="input" id="expAmount" placeholder="0" value="${existing ? existing.amount : (preAct && preAct.costRmb > 0 ? preAct.costRmb : "")}" style="font-size:22px;font-weight:800;flex:1;min-width:0">
+          <div class="segmented curr-seg">
             <button type="button" class="seg-btn ${defaultCurr === "RMB" ? "active" : ""}" data-exp-curr="RMB">¥ RMB</button>
             <button type="button" class="seg-btn ${defaultCurr === "VND" ? "active" : ""}" data-exp-curr="VND">₫ VND</button>
           </div>
@@ -3552,6 +3664,178 @@ function renderEditorialSvg(artKey, city) {
       } else state.expenses.push(entry);
       saveState(); closeModal(); render();
       showToast(existing ? "Đã cập nhật khoản chi!" : "Đã lưu khoản chi & cập nhật quỹ!");
+    };
+  }
+
+  function openDepositModal(editId = null) {
+    const existing = editId ? state.fundDeposits.find(d => d.id === editId) : null;
+    const members = state.settings.members.length ? state.settings.members : ["Thành viên 1"];
+    const targetAmt = Math.max(0, Number(state.settings.fundPerPerson) || 0);
+    const defaultCurr = existing ? (existing.currency || "VND") : "VND";
+    const defaultMember = existing ? existing.member : members[0];
+    let mode = existing ? "single" : "single";
+
+    const modal = document.getElementById("modalSheet");
+    modal.className = "modal-sheet theme-wuzhen";
+    modal.innerHTML = `
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h2>${existing ? "Sửa khoản tiền vào" : "Ghi tiền vào quỹ"}</h2>
+        <button class="icon-btn" id="closeModalBtn">✕</button>
+      </div>
+
+      ${!existing ? `
+      <div class="segmented" style="margin-bottom:14px">
+        <button type="button" class="seg-btn active" data-dep-mode="single">Từng người đóng</button>
+        <button type="button" class="seg-btn" data-dep-mode="group">Cả nhóm đóng</button>
+      </div>` : ""}
+
+      <div class="field" id="depSingleMemberWrap">
+        <label for="depMember">Người đóng quỹ</label>
+        <select class="input" id="depMember">
+          ${members.map(m => `<option value="${esc(m)}" ${defaultMember === m ? "selected" : ""}>${esc(m)}</option>`).join("")}
+          <option value="Quỹ chung / Nguồn khác" ${defaultMember === "Quỹ chung / Nguồn khác" ? "selected" : ""}>Quỹ chung / Nguồn khác</option>
+        </select>
+      </div>
+
+      <div class="field hidden" id="depGroupMembersWrap">
+        <label>Chọn người đã đóng</label>
+        <div class="dep-grp-grid">
+          ${members.map((m, idx) => `
+            <label class="dep-grp-item">
+              <input type="checkbox" class="chk-box" data-dep-grp-m="${idx}" value="${esc(m)}" checked>
+              <span>${esc(m)}</span>
+            </label>
+          `).join("")}
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="depAmount" id="depAmtLbl">Số tiền vào quỹ</label>
+        <div style="display:flex;gap:8px">
+          <input type="number" inputmode="decimal" class="input" id="depAmount" placeholder="0" value="${existing ? existing.amount : ""}" style="font-size:20px;font-weight:800;flex:1;min-width:0">
+          <div class="segmented curr-seg">
+            <button type="button" class="seg-btn ${defaultCurr === "VND" ? "active" : ""}" data-dep-curr="VND">₫ VND</button>
+            <button type="button" class="seg-btn ${defaultCurr === "RMB" ? "active" : ""}" data-dep-curr="RMB">¥ RMB</button>
+          </div>
+        </div>
+        <div id="depPreviewConv" class="muted" style="font-weight:700"></div>
+        <div class="scroll-row" style="margin-top:6px">
+          ${[2000000, 5000000, 10000000].map(v => `<button type="button" class="pill" data-dep-quick="${v}" style="min-height:38px;font-size:14px;padding:4px 12px">${v / 1000000}tr</button>`).join("")}
+          ${targetAmt > 0 ? `<button type="button" class="pill" data-dep-quick="${targetAmt}" style="min-height:38px;font-size:14px;padding:4px 12px">Đủ mục tiêu (${(targetAmt / 1000000).toLocaleString("vi-VN")}tr)</button>` : ""}
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="depNote">Ghi chú (tuỳ chọn)</label>
+        <input type="text" class="input" id="depNote" placeholder="VD: Đóng quỹ đợt 1, chuyển khoản..." value="${esc(existing ? existing.note : "")}">
+      </div>
+
+      <div class="sheet-actions"><button class="btn btn-primary btn-full" id="saveDepBtn">${existing ? "Cập nhật" : "Lưu tiền vào quỹ"}</button></div>
+    `;
+
+    openModalBackdrop();
+
+    let curr = defaultCurr;
+    const amtInput = document.getElementById("depAmount");
+    const convEl = document.getElementById("depPreviewConv");
+    const saveBtn = document.getElementById("saveDepBtn");
+
+    const getCheckedMembers = () => [...modal.querySelectorAll("[data-dep-grp-m]:checked")].map(cb => cb.value);
+
+    const updatePreview = () => {
+      const v = parseFloat(amtInput.value) || 0;
+      if (mode === "group") {
+        const picked = getCheckedMembers();
+        const total = v * picked.length;
+        saveBtn.textContent = `Lưu cho ${picked.length} người`;
+        if (v > 0 && picked.length > 0) {
+          const totalVnd = curr === "RMB" ? rmbToVnd(total) : Math.round(total);
+          convEl.textContent = `Tổng vào quỹ: ${picked.length} × ${curr === "RMB" ? fmtRmb(v) : fmtVnd(v)} = ${fmtVnd(totalVnd)}`;
+        } else {
+          convEl.textContent = picked.length === 0 ? "Hãy chọn ít nhất 1 thành viên" : "";
+        }
+      } else {
+        saveBtn.textContent = existing ? "Cập nhật" : "Lưu tiền vào quỹ";
+        convEl.textContent = v <= 0 ? "" : (curr === "RMB" ? `≈ ${fmtVnd(rmbToVnd(v))}` : `≈ ${fmtRmb(vndToRmb(v))}`);
+      }
+    };
+
+    amtInput.oninput = updatePreview;
+    modal.querySelectorAll("[data-dep-grp-m]").forEach(cb => { cb.onchange = updatePreview; });
+    updatePreview();
+    setTimeout(() => amtInput.focus(), 60);
+
+    document.getElementById("closeModalBtn").onclick = closeModal;
+    modal.querySelectorAll("[data-dep-mode]").forEach(b => {
+      b.onclick = () => {
+        mode = b.dataset.depMode;
+        modal.querySelectorAll("[data-dep-mode]").forEach(x => x.classList.toggle("active", x === b));
+        document.getElementById("depSingleMemberWrap").classList.toggle("hidden", mode === "group");
+        document.getElementById("depGroupMembersWrap").classList.toggle("hidden", mode !== "group");
+        document.getElementById("depAmtLbl").textContent = mode === "group" ? "Số tiền mỗi người đóng" : "Số tiền vào quỹ";
+        if (mode === "group" && !amtInput.value && targetAmt > 0 && curr === "VND") amtInput.value = targetAmt;
+        updatePreview();
+      };
+    });
+    modal.querySelectorAll("[data-dep-curr]").forEach(b => {
+      b.onclick = () => {
+        curr = b.dataset.depCurr;
+        modal.querySelectorAll("[data-dep-curr]").forEach(x => x.classList.toggle("active", x === b));
+        updatePreview();
+      };
+    });
+    modal.querySelectorAll("[data-dep-quick]").forEach(b => {
+      b.onclick = () => {
+        curr = "VND";
+        modal.querySelectorAll("[data-dep-curr]").forEach(x => x.classList.toggle("active", x.dataset.depCurr === "VND"));
+        amtInput.value = b.dataset.depQuick;
+        updatePreview();
+      };
+    });
+
+    saveBtn.onclick = () => {
+      const amount = parseFloat(amtInput.value);
+      if (!amount || amount <= 0) { showToast("Hãy nhập số tiền lớn hơn 0"); amtInput.focus(); return; }
+      const note = document.getElementById("depNote").value.trim();
+      const nowIso = new Date().toISOString();
+
+      if (mode === "group" && !existing) {
+        const picked = getCheckedMembers();
+        if (!picked.length) { showToast("Hãy chọn ít nhất 1 thành viên"); return; }
+        picked.forEach((m, i) => {
+          state.fundDeposits.push({
+            id: "dep-" + Date.now() + "-" + i,
+            member: m,
+            amount,
+            currency: curr,
+            note: note || "Đóng quỹ nhóm",
+            createdAt: nowIso,
+          });
+        });
+        openFolds.add("dep");
+        saveState(); closeModal(); render();
+        showToast(`Đã ghi tiền vào quỹ cho ${picked.length} người!`);
+        return;
+      }
+
+      const entry = {
+        id: existing ? existing.id : "dep-" + Date.now(),
+        member: document.getElementById("depMember").value,
+        amount,
+        currency: curr,
+        note,
+        createdAt: existing ? existing.createdAt : nowIso,
+      };
+      if (existing) {
+        const idx = state.fundDeposits.findIndex(x => x.id === existing.id);
+        if (idx >= 0) state.fundDeposits[idx] = entry;
+      } else {
+        state.fundDeposits.push(entry);
+        openFolds.add("dep");
+      }
+      saveState(); closeModal(); render();
+      showToast(existing ? "Đã cập nhật khoản tiền vào!" : "Đã ghi tiền vào quỹ!");
     };
   }
 
@@ -3735,13 +4019,33 @@ function renderEditorialSvg(artKey, city) {
     const dedSw = document.getElementById("deductPrepaidSwitch");
     if (dedSw) dedSw.onchange = () => { state.settings.deductPrepaid = dedSw.checked; saveState(); render(); };
     view.querySelectorAll("[data-prepaid-paid]").forEach(cb => {
-      cb.onchange = () => { const p = state.prepaidItems.find(x => x.id === cb.dataset.prepaidPaid); if (p) { p.paid = cb.checked; saveState(); } };
+      cb.onchange = () => { const p = state.prepaidItems.find(x => x.id === cb.dataset.prepaidPaid); if (p) { p.paid = cb.checked; saveState(); render(); } };
     });
     view.querySelectorAll("[data-prepaid-val]").forEach(inp => {
       inp.onchange = () => { const p = state.prepaidItems.find(x => x.id === inp.dataset.prepaidVal); if (p) { p.costVnd = Math.max(0, parseInt(inp.value, 10) || 0); saveState(); render(); } };
     });
     view.querySelectorAll("[data-cmp-mode]").forEach(b => {
       b.onclick = () => { state.ui.compareMode = b.dataset.cmpMode; saveState(); render(); };
+    });
+    const heroDepBtn = document.getElementById("heroAddDepositBtn");
+    if (heroDepBtn) heroDepBtn.onclick = () => openDepositModal(null);
+    const addDepIn = document.getElementById("openAddDepInlineBtn");
+    if (addDepIn) addDepIn.onclick = () => openDepositModal(null);
+    view.querySelectorAll("[data-edit-dep]").forEach(b => { b.onclick = () => openDepositModal(b.dataset.editDep); });
+    view.querySelectorAll("[data-del-dep]").forEach(b => {
+      b.onclick = () => {
+        const idx = state.fundDeposits.findIndex(x => x.id === b.dataset.delDep);
+        if (idx < 0) return;
+        lastDeletedDeposit = { item: state.fundDeposits[idx], idx };
+        state.fundDeposits.splice(idx, 1);
+        saveState(); render();
+        showToast("Đã xóa khoản tiền vào", () => {
+          if (lastDeletedDeposit) {
+            state.fundDeposits.splice(lastDeletedDeposit.idx, 0, lastDeletedDeposit.item);
+            lastDeletedDeposit = null; saveState(); render();
+          }
+        });
+      };
     });
     const addExpIn = document.getElementById("openAddExpInlineBtn");
     if (addExpIn) addExpIn.onclick = () => openExpenseModal(null);
@@ -3812,7 +4116,16 @@ function renderEditorialSvg(artKey, city) {
         try {
           const parsed = JSON.parse(e.target.result);
           if (!parsed.state || !parsed.state.activities) throw new Error("Invalid");
-          state = parsed.state; saveState(); render(); showToast("Đã khôi phục dữ liệu từ file JSON!");
+          const def = createDefaultState();
+          state = {
+            ...def,
+            ...parsed.state,
+            settings: { ...def.settings, ...(parsed.state.settings || {}) },
+            ui: { ...def.ui, ...(parsed.state.ui || {}) },
+            fundDeposits: Array.isArray(parsed.state.fundDeposits) ? parsed.state.fundDeposits : [],
+            expenses: Array.isArray(parsed.state.expenses) ? parsed.state.expenses : [],
+          };
+          saveState(); render(); showToast("Đã khôi phục dữ liệu từ file JSON!");
         } catch { showToast("File JSON không hợp lệ!"); }
       };
       r.readAsText(f);
@@ -3851,7 +4164,9 @@ function renderEditorialSvg(artKey, city) {
   <script>
     if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js").catch(() => {});
+        navigator.serviceWorker.register("./sw.js").then((reg) => {
+          if (reg && reg.update) reg.update().catch(() => {});
+        }).catch(() => {});
       });
     }
   </script>
