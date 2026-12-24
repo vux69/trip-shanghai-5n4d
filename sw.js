@@ -1,4 +1,4 @@
-const CACHE_NAME = "trip-sh-wz-hz-v4";
+const CACHE_NAME = "trip-sh-wz-hz-v5";
 const ASSETS = [
   "./",
   "./index.html",
@@ -41,7 +41,7 @@ self.addEventListener("fetch", (event) => {
     // Network-First so updates pushed to GitHub show up on the very first online open,
     // with automatic fallback to cached offline app when offline or slow in China.
     event.respondWith(
-      fetchWithTimeout(req, 3500)
+      fetchWithTimeout(req, 6000)
         .then((res) => {
           if (res && res.status === 200) {
             const copy1 = res.clone();
