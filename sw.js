@@ -1,4 +1,4 @@
-const CACHE_NAME = "trip-sh-wz-hz-v7";
+const CACHE_NAME = "trip-sh-wz-hz-v8";
 const ASSETS = [
   "./",
   "./index.html",
@@ -35,6 +35,7 @@ self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const req = event.request;
   const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
   const isHtml = req.mode === "navigate" || url.pathname.endsWith("/") || url.pathname.endsWith("/index.html");
 
   if (isHtml) {
